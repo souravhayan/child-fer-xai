@@ -20,11 +20,10 @@ const REGION_CELLS = {
   cheeks: [[4, 1], [4, 2], [4, 5], [4, 6], [5, 1], [5, 2], [5, 5], [5, 6], [6, 1], [6, 6]],
   mouth: [[6, 2], [6, 3], [6, 4], [6, 5]], chin: [[7, 2], [7, 3], [7, 4], [7, 5]],
 };
-const REGION_LABELS = { forehead: 'Forehead', brows: 'Eyebrows', eyes: 'Eyes', nose: 'Nose', cheeks: 'Cheeks', mouth: 'Mouth', chin: 'Chin', other: 'Edges / outside' };
-const COLORS = { Anger: '#d62728', Contempt: '#8c564b', Disgust: '#2ca02c', Fear: '#9467bd', Happiness: '#ff9f00', Neutral: '#7f7f7f', Sadness: '#1f77b4', Surprise: '#17becf' };
+const REGION_LABELS = { forehead: 'Forehead', brows: 'Eyebrows', eyes: 'Eyes', nose: 'Nose', cheeks: 'Cheeks', mouth: 'Mouth', chin: 'Chin', other: 'Edges of the crop' };
 
 let cv, landmarker, sessions = [], classifiers = [], META;
-const state = { photo: null, faces: [], face: 0, cls: null, method: 'gcpp', alpha: 0.45 };
+const state = { photo: null, faces: [], face: 0, cls: null, method: 'gcpp', alpha: 0.45, run: 0, busy: false };
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ loading
@@ -45,16 +44,17 @@ async function init() {
     const files = META.seeds.map((s) => `models/b_seed${s}.onnx`);
     const expected = META.model_bytes || 45e6; let loaded = 0;
     const tick = (n) => { loaded += n; bar.style.width = `${Math.min(99, 100 * loaded / expected).toFixed(0)}%`; };
-    msg.textContent = 'Loading image tools…';
+    msg.textContent = 'Preparing the image tools';
     cv = window.cv; if (cv instanceof Promise) cv = await cv; else if (!cv.Mat) await new Promise((r) => { cv.onRuntimeInitialized = r; });
-    msg.textContent = 'Loading face landmark model…';
+    msg.textContent = 'Preparing the face finder';
     const vision = await FilesetResolver.forVisionTasks('lib/wasm');
     landmarker = await FaceLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetPath: 'models/face_landmarker.task', delegate: 'CPU' }, runningMode: 'IMAGE', numFaces: 6,
     });
-    msg.textContent = 'Loading the 3 expression models (about 43 MB, only the first time)…';
+    msg.textContent = 'Preparing the expression models';
     ort.env.wasm.wasmPaths = new URL('lib/', location.href).href;
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    ort.env.wasm.proxy = true;               // run the models in a worker so the page stays responsive
     for (const f of files) {
       const bytes = await fetchWithProgress(f, tick);
       sessions.push(await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }));
@@ -62,7 +62,7 @@ async function init() {
     for (const s of META.seeds) classifiers.push(new Float32Array(await (await fetch(`models/b_seed${s}_classifier.f32`)).arrayBuffer()));
     bar.style.width = '100%'; $('loading').hidden = true; $('ready').hidden = false;
     fillAbout();
-  } catch (e) { msg.textContent = `Could not start: ${e.message}. Please use a recent Chrome, Edge, Firefox or Safari.`; console.error(e); }
+  } catch (e) { msg.textContent = `The page could not start (${e.message}). Open it in an up-to-date Chrome, Edge, Firefox or Safari and reload.`; console.error(e); }
 }
 
 // ------------------------------------------------------------------ small image helpers
@@ -79,7 +79,9 @@ async function jpegRoundtrip(rgb, quality) {             // = cv2.imencode('.jpg
   return matFromImageData(ctx.getImageData(0, 0, bmp.width, bmp.height));
 }
 async function loadPhoto(file) {                       // EXIF rotation applied, ICC ignored (as cv2.imread)
-  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image', colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  let bmp;
+  try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image', colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); }
+  catch (e) { throw new Error('UNREADABLE'); }
   const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(bmp, 0, 0);
   return matFromImageData(ctx.getImageData(0, 0, bmp.width, bmp.height));
@@ -156,7 +158,10 @@ function toTensor(rgbData) {                       // Uint8 RGB HxWx3 -> normali
 const softmax = (z) => { const m = Math.max(...z); const e = z.map((v) => Math.exp(v - m)); const s = e.reduce((a, b) => a + b, 0); return e.map((v) => v / s); };
 async function runModels(tensor) {
   const res = [];
-  for (const s of sessions) { const o = await s.run({ input: tensor }); res.push({ probs: softmax(Array.from(o.logits.data)), feats: o.feats.data }); }
+  for (const s of sessions) {                       // a fresh copy per model: the worker takes ownership of the buffer
+    const o = await s.run({ input: new ort.Tensor('float32', tensor.data.slice(), tensor.dims) });
+    res.push({ probs: softmax(Array.from(o.logits.data)), feats: o.feats.data });
+  }
   return res;
 }
 
@@ -199,10 +204,10 @@ function explain(face, cls, method) {
 
 // ------------------------------------------------------------------ analyse one photo
 async function analyse(file) {
-  setStatus('Working…', true);
+  setStatus('Analysing the photo', true);
   const t0 = performance.now();
-  disposePhoto();
-  const raw = await loadPhoto(file); const eq = await equalise(raw); raw.delete();
+  const raw = await loadPhoto(file);
+  state.run++; disposePhoto(); const eq = await equalise(raw); raw.delete();
   const eqId = imageDataFromRGB(eq); const W = eq.cols, H = eq.rows;
   const det = landmarker.detect(eqId);
   const faces = [];
@@ -236,9 +241,12 @@ async function analyse(file) {
   faces.sort((a, b) => (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) - (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]));
   state.photo = { eq, eqId, W, H }; state.faces = faces; state.face = 0; state.cls = null;
   window.__fer = { faces, photo: state.photo };           // for the automatic test only
-  if (!faces.length) { setStatus('No face was found. Use a clear photo where the face is visible, frontal and not too small.'); drawFaces(); $('results').hidden = true; return; }
-  setStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)} s · ${faces.length} face(s) · your photo stayed on this device.`);
-  $('results').hidden = false; renderAll();
+  if (!faces.length) { setStatus('No face found. Try a clear, front-facing photo where the face fills more of the picture.'); drawFaces(); $('results').hidden = true; $('details').hidden = true; $('empty').hidden = false; return; }
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  setStatus(faces.length === 1 ? `One face found. Analysed in ${secs} seconds.` : `${faces.length} faces found. Analysed in ${secs} seconds. Choose a face below the photo.`);
+  $('empty').hidden = true; $('results').hidden = false; $('details').hidden = false;
+  $('drop').classList.add('compact'); $('drop').querySelector('.drop-action').textContent = 'Choose another photo'; $('drop').querySelector('.drop-hint').textContent = 'or drag one here';
+  renderAll();
 }
 function disposePhoto() { if (state.photo) state.photo.eq.delete(); for (const f of state.faces) f.crop.delete(); state.photo = null; state.faces = []; }
 
@@ -263,12 +271,15 @@ function drawFaces() {
   $('photocard').hidden = false;
   const c = $('photo'), { eqId, W, H } = state.photo; c.width = W; c.height = H;
   const ctx = c.getContext('2d'); ctx.putImageData(eqId, 0, 0);
-  const t = Math.max(2, Math.round(Math.max(W, H) / 400)); ctx.font = `bold ${Math.max(16, Math.round(Math.max(W, H) / 45))}px system-ui, sans-serif`;
+  const t = Math.max(2, Math.round(Math.max(W, H) / 450)), fs = Math.max(16, Math.round(Math.max(W, H) / 48));
+  ctx.font = `600 ${fs}px "Plex Sans", system-ui, sans-serif`; ctx.textBaseline = 'alphabetic';
   state.faces.forEach((f, i) => {
-    const p = argmax(f.probs), name = META.classes[p], col = COLORS[name];
-    const [x1, y1, x2, y2] = f.box; ctx.lineWidth = t * (i === state.face ? 2 : 1); ctx.strokeStyle = col; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-    const label = `#${i + 1} ${name} ${(100 * f.probs[p]).toFixed(0)}%`; const tw = ctx.measureText(label).width, th = parseInt(ctx.font.match(/(\d+)px/)[1], 10);
-    const yy = Math.max(th + 6, y1 - 6); ctx.fillStyle = col; ctx.fillRect(x1, yy - th - 4, tw + 10, th + 8); ctx.fillStyle = '#fff'; ctx.fillText(label, x1 + 5, yy);
+    const p = argmax(f.probs), sel = i === state.face, col = sel ? '#006A4E' : '#E8EFEC';
+    const [x1, y1, x2, y2] = f.box; ctx.lineWidth = t * (sel ? 2 : 1); ctx.strokeStyle = col; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    const label = state.faces.length > 1 ? `${i + 1}. ${META.classes[p]}` : META.classes[p];
+    const tw = ctx.measureText(label).width, pad = fs * 0.35, yy = Math.max(fs + 2 * pad, y1 - t);
+    ctx.fillStyle = col; ctx.fillRect(x1 - t / 2, yy - fs - 2 * pad, tw + 2 * pad, fs + 2 * pad);
+    ctx.fillStyle = sel ? '#fff' : '#1A2421'; ctx.fillText(label, x1 - t / 2 + pad, yy - pad * 1.2);
   });
 }
 const argmax = (a) => a.reduce((b, v, i) => (v > a[b] ? i : b), 0);
@@ -277,27 +288,37 @@ const pct = (v) => `${(100 * v).toFixed(0)}%`;
 function renderAll() {
   drawFaces();
   const sel = $('facesel'); sel.innerHTML = '';
-  state.faces.forEach((f, i) => { const b = document.createElement('button'); b.textContent = `Face #${i + 1}: ${META.classes[argmax(f.probs)]}`; b.className = i === state.face ? 'on' : ''; b.onclick = () => { state.face = i; state.cls = null; $('explaincls').value = 'pred'; renderAll(); }; sel.appendChild(b); });
+  state.faces.forEach((f, i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = `Face ${i + 1}: ${META.classes[argmax(f.probs)]}`; b.setAttribute('aria-pressed', String(i === state.face)); b.onclick = () => { state.face = i; state.cls = null; $('explaincls').value = 'pred'; renderAll(); }; sel.appendChild(b); });
   sel.hidden = state.faces.length < 2;
-  renderPrediction(); renderXAI(); renderPipeline(); $('faithout').innerHTML = ''; $('faithplot').hidden = true;
+  renderPrediction(); renderXAI(); renderPipeline(); resetFaith();
 }
+function clearResults() { disposePhoto(); state.run++; window.__fer = null; $('results').hidden = true; $('details').hidden = true; $('photocard').hidden = true; $('facesel').hidden = true; $('empty').hidden = false; }
+function resetFaith() { $('faithout').innerHTML = ''; $('faithplot').hidden = true; $('faithprog').hidden = true; $('faithbtn').disabled = false; $('faithbtn').textContent = 'Run the check'; if (window.__fer) window.__fer.faith = null; }
 function warnings(f) {
   const w = [], p = [...f.probs].sort((a, b) => b - a), order = f.probs.map((v, i) => i).sort((a, b) => f.probs[b] - f.probs[a]), C = META.classes;
-  if (p[0] < LOW_CONF) w.push(`Low confidence: the top expression has only ${pct(p[0])}.`);
-  if (p[0] - p[1] < CLOSE_CALL) w.push(`Close call between ${C[order[0]]} (${pct(p[0])}) and ${C[order[1]]} (${pct(p[1])}).`);
-  const tops = f.runs.map((r) => C[argmax(r.probs)]); if (new Set(tops).size > 1) w.push(`The ${tops.length} models do not agree (they say: ${tops.join(', ')}).`);
-  if (f.iod < SMALL_FACE_IOD) w.push(`The face is small in the photo (eye distance ${f.iod.toFixed(0)} px). Use a closer photo if possible.`);
-  if (Math.abs(f.yaw) > TURNED_YAW) w.push('The face is turned to the side. The models were trained on mostly frontal faces.');
-  if (Math.abs(f.roll) > 25) w.push(`The head is strongly tilted (${f.roll.toFixed(0)} degrees).`);
+  if (p[0] < LOW_CONF) w.push(`The model is unsure: the top expression has only ${pct(p[0])}.`);
+  if (p[0] - p[1] < CLOSE_CALL) w.push(`${C[order[0]]} and ${C[order[1]]} are close (${pct(p[0])} and ${pct(p[1])}). Treat both as possible.`);
+  if (f.iod < SMALL_FACE_IOD) w.push('The face is small in the photo. A closer photo will give a more reliable result.');
+  if (Math.abs(f.yaw) > TURNED_YAW) w.push('The face is turned to the side. The models learned from front-facing photos.');
+  if (Math.abs(f.roll) > 25) w.push(`The head is tilted by about ${Math.abs(f.roll).toFixed(0)} degrees.`);
   return w;
 }
+function agreement(f) {
+  const C = META.classes, tops = f.runs.map((r) => C[argmax(r.probs)]), n = tops.length;
+  if (new Set(tops).size === 1) return `All ${n} models chose ${tops[0]}.`;
+  const main = C[argmax(f.probs)], k = tops.filter((t) => t === main).length;
+  return `${k} of ${n} models chose ${main}. The others chose ${tops.filter((t) => t !== main).join(' and ')}.`;
+}
 function renderPrediction() {
-  const f = state.faces[state.face], C = META.classes, order = C.map((_, i) => i).sort((a, b) => f.probs[b] - f.probs[a]);
-  $('bars').innerHTML = order.map((i) => `<div class="bar"><span class="lab">${C[i]}</span><span class="track"><span class="fill" style="width:${(100 * f.probs[i]).toFixed(1)}%;background:${COLORS[C[i]]}"></span></span><span class="val">${pct(f.probs[i])}</span></div>`).join('');
-  const w = warnings(f), top = order[0];
-  $('verdict').innerHTML = `<h3>Predicted expression: <b style="color:${COLORS[C[top]]}">${C[top]}</b> (${pct(f.probs[top])})</h3>
-    <p>Second choice: ${C[order[1]]} (${pct(f.probs[order[1]])}). Average of ${f.runs.length} models; each model's top answer: ${f.runs.map((r) => `${C[argmax(r.probs)]} ${pct(Math.max(...r.probs))}`).join(', ')}.</p>
-    ${w.length ? `<div class="warn"><b>Please note:</b><ul>${w.map((x) => `<li>${x}</li>`).join('')}</ul></div>` : `<p class="ok">No warnings: one clear answer, the models agree, and the face is clear and frontal.</p>`}`;
+  const f = state.faces[state.face], C = META.classes, order = C.map((_, i) => i).sort((a, b) => f.probs[b] - f.probs[a]), top = order[0];
+  $('verdict').innerHTML = `<p class="label">Most likely expression${state.faces.length > 1 ? ` for face ${state.face + 1}` : ''}</p>
+    <p class="expr">${C[top]}</p>
+    <p class="conf">${pct(f.probs[top])} confidence</p>
+    <p class="agree">${agreement(f)}</p>`;
+  $('bars').innerHTML = order.map((i) => `<div class="bar${i === top ? ' top' : ''}"><span class="lab">${C[i]}</span><span class="track"><span class="fill" style="width:${(100 * f.probs[i]).toFixed(1)}%"></span></span><span class="val">${pct(f.probs[i])}</span></div>`).join('');
+  const w = warnings(f);
+  $('notes').innerHTML = w.length ? `<div class="notes"><h3>Read this result with care</h3><ul>${w.map((x) => `<li>${x}</li>`).join('')}</ul></div>`
+    : '<p class="clear">Clear result: one expression stands out and the face is well placed.</p>';
 }
 function currentCls() { const f = state.faces[state.face]; return state.cls === null ? argmax(f.probs) : state.cls; }
 function renderXAI() {
@@ -317,20 +338,20 @@ function renderXAI() {
   putRGBA($('cphoto'), overlayRGB(rgb, pm.data32F, state.alpha, cover), W, H);
   [cam256, upM, Mc, pm, cov, ones].forEach((m) => m.delete());
   const regs = Object.entries(ex.regions).sort((a, b) => b[1] - a[1]);
-  $('regions').innerHTML = regs.map(([k, v]) => `<div class="bar"><span class="lab">${REGION_LABELS[k]}</span><span class="track"><span class="fill" style="width:${(100 * v / regs[0][1]).toFixed(1)}%;background:#1f77b4"></span></span><span class="val">${pct(v)}</span></div>`).join('');
+  $('regions').innerHTML = regs.map(([k, v]) => `<div class="bar"><span class="lab">${REGION_LABELS[k]}</span><span class="track"><span class="fill" style="width:${(100 * v / regs[0][1]).toFixed(1)}%"></span></span><span class="val">${pct(v)}</span></div>`).join('');
   const top3 = regs.filter(([k]) => k !== 'other').slice(0, 3);
-  $('xaitext').innerHTML = `<p><b>${mname}</b> for <b>${C[cls]}</b> (${cls === argmax(f.probs) ? 'the predicted expression' : 'not the predicted expression'}). Red = areas that pushed the models towards ${C[cls]}; blue = little effect.</p>
-    <p>Most important face areas: ${top3.map(([k, v]) => `${REGION_LABELS[k]} ${pct(v)}`).join(', ')}.</p>
-    ${ex.faceMass !== null ? `<p>${pct(ex.faceMass)} of the heatmap lies on the face (the face covers ${pct(ex.faceArea)} of the model input).</p>` : ''}
-    <p class="muted">Heatmaps of the ${ex.n} models were averaged (mean spread between models ${ex.spread.toFixed(2)} on a 0-1 scale).</p>`;
+  const isPred = cls === argmax(f.probs);
+  $('xaitext').innerHTML = `<p>${isPred ? '' : `You are viewing ${C[cls]}, which is not the predicted expression. `}Red and yellow mark the areas that raised the score for <strong>${C[cls]}</strong> the most. Blue areas had little effect.</p>
+    <p>The strongest areas were the ${top3.map(([k]) => REGION_LABELS[k].toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1')}.${ex.faceMass !== null ? ` ${pct(ex.faceMass)} of the heatmap falls on the face itself.` : ''}</p>
+    <p class="hint">${mname}, averaged over ${ex.n} models.</p>`;
 }
 function renderPipeline() {
   const f = state.faces[state.face], { eqId, W, H } = state.photo;
   const [x1, y1, x2, y2] = f.box, pad = 0.35 * (x2 - x1);
   const zx = Math.max(0, x1 - pad), zy = Math.max(0, y1 - pad), zw = Math.min(W, x2 + pad) - zx, zh = Math.min(H, y2 + pad) - zy;
   const c1 = $('p1'); c1.width = Math.round(zw); c1.height = Math.round(zh); const ctx = c1.getContext('2d');
-  ctx.putImageData(eqId, -zx, -zy); ctx.strokeStyle = '#00c800'; ctx.lineWidth = Math.max(2, zw / 150); ctx.strokeRect(x1 - zx, y1 - zy, x2 - x1, y2 - y1);
-  ctx.fillStyle = '#ff0000'; for (const [x, y] of f.pts5) { ctx.beginPath(); ctx.arc(x - zx, y - zy, Math.max(3, zw / 90), 0, 2 * Math.PI); ctx.fill(); }
+  ctx.putImageData(eqId, -zx, -zy); ctx.strokeStyle = '#E8EFEC'; ctx.lineWidth = Math.max(2, zw / 150); ctx.strokeRect(x1 - zx, y1 - zy, x2 - x1, y2 - y1);
+  for (const [x, y] of f.pts5) { const r = Math.max(3, zw / 80); ctx.beginPath(); ctx.arc(x - zx, y - zy, r, 0, 2 * Math.PI); ctx.fillStyle = '#006A4E'; ctx.fill(); ctx.lineWidth = Math.max(1.5, r / 2.5); ctx.strokeStyle = '#fff'; ctx.stroke(); }
   putRGBA($('p2'), new Uint8ClampedArray(imageDataFromRGB(f.crop).data), SIZE, SIZE);
   const s = new cv.Mat(); cv.resize(f.crop, s, new cv.Size(B, B), 0, 0, cv.INTER_AREA); putRGBA($('p3'), new Uint8ClampedArray(imageDataFromRGB(s).data), B, B); s.delete();
   putRGBA($('p4'), rgbToRGBA(f.rgbData, B * B), B, B);
@@ -356,66 +377,91 @@ async function delIns(f, cls, up, onStep) {
     }
     const runs = await runModels(new ort.Tensor('float32', t, [1, 3, B, B]));
     curves[mode].push(runs.reduce((s, r) => s + r.probs[cls], 0) / runs.length);
-    onStep();
+    onStep(); await new Promise((r) => setTimeout(r, 0));
   }
   img.delete(); blur.delete(); return curves;
 }
 const auc = (c) => { let s = 0; for (let i = 1; i < c.length; i++) s += (c[i] + c[i - 1]) / 2 / (c.length - 1); return s; };
 async function runFaith() {
-  const f = state.faces[state.face], cls = currentCls(), ex = explain(f, cls, state.method);
+  const run = state.run, face = state.face, f = state.faces[face], cls = currentCls(), ex = explain(f, cls, state.method);
   const rnd = mulberry32(0), r = new Float32Array(B * B).map(() => rnd());
   const total = 84; let done = 0; const prog = $('faithprog'); prog.hidden = false;
   const step = () => { done++; prog.value = done / total; };
-  $('faithbtn').disabled = true; $('faithout').innerHTML = '<p class="muted">Running 84 test images through the models…</p>';
+  $('faithbtn').disabled = true; $('faithbtn').textContent = 'Checking…'; $('faithout').innerHTML = '<p class="hint">Testing 84 partly covered versions of the face.</p>';
   await new Promise((r) => setTimeout(r, 30));
   const a = await delIns(f, cls, ex.up, step), b = await delIns(f, cls, r, step);
+  if (run !== state.run || face !== state.face || cls !== currentCls()) return;   // the user moved on
   const res = { del: a.del, ins: a.ins, rdel: b.del, rins: b.ins };
   const A = { del: auc(res.del), ins: auc(res.ins), rdel: auc(res.rdel), rins: auc(res.rins) };
   drawFaith(res, A, META.classes[cls]);
   const gd = A.del < A.rdel, gi = A.ins > A.rins;
-  $('faithout').innerHTML = `<p>Deletion AUC: heatmap ${A.del.toFixed(2)} vs random ${A.rdel.toFixed(2)} (lower is better). Insertion AUC: heatmap ${A.ins.toFixed(2)} vs random ${A.rins.toFixed(2)} (higher is better).</p>
-   <p><b>${gd && gi ? 'The heatmap passes both checks:' : gd || gi ? 'The heatmap passes only part of the check' : 'The heatmap fails this check'}</b> ${gd && gi ? 'hiding the red areas lowers the probability faster than hiding random areas, and showing them first raises it faster.' : 'for this face, so read it with care.'}</p>
-   <p class="muted">Method as in the thesis: 16 x 16 patches blurred (sigma 10) in 20 steps; one random order as the baseline.</p>`;
-  prog.hidden = true; $('faithbtn').disabled = false; window.__fer.faith = { res, A };
+  const verdict = gd && gi ? 'The heatmap passed. Covering the highlighted areas lowered the confidence faster than covering random areas, and showing them first raised it faster.'
+    : gd || gi ? 'The heatmap passed one of the two tests. Use it as a rough guide only for this face.'
+    : 'The heatmap did not pass for this face. The highlighted areas mattered no more than random areas, so do not rely on it here.';
+  $('faithout').innerHTML = `<p><strong>${verdict}</strong></p>
+   <p class="hint">Area under the curve: covering ${A.del.toFixed(2)} (random ${A.rdel.toFixed(2)}, lower is better); revealing ${A.ins.toFixed(2)} (random ${A.rins.toFixed(2)}, higher is better). The face was split into 16 × 16 pixel squares and blurred in 20 steps.</p>`;
+  prog.hidden = true; $('faithbtn').disabled = false; $('faithbtn').textContent = 'Run the check again'; window.__fer.faith = { res, A };
 }
 function drawFaith(res, A, cname) {
-  const c = $('faithplot'); c.hidden = false; const w = c.width = 860, h = c.height = 300, ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.font = '12px system-ui';
-  [['del', 'rdel', 'Deletion: hide most important parts first', 0], ['ins', 'rins', 'Insertion: show most important parts first', 1]].forEach(([k, rk, title, p]) => {
-    const ox = 50 + p * 430, oy = 30, pw = 360, phh = 220;
-    ctx.strokeStyle = '#999'; ctx.strokeRect(ox, oy, pw, phh); ctx.fillStyle = '#222'; ctx.fillText(title, ox, 18);
-    ctx.fillText('0', ox - 12, oy + phh); ctx.fillText('1', ox - 12, oy + 8); ctx.fillText(`% of face changed → (P of ${cname} ↑)`, ox + 60, oy + phh + 18);
-    const line = (arr, col, dash) => { ctx.beginPath(); ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.lineWidth = 2; arr.forEach((v, i) => { const x = ox + pw * i / (arr.length - 1), y = oy + phh * (1 - v); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); ctx.setLineDash([]); };
-    line(res[rk], '#888', [5, 4]); line(res[k], '#d62728', []);
-    ctx.fillStyle = '#d62728'; ctx.fillText(`heatmap order (AUC ${A[k].toFixed(2)})`, ox + 8, oy + 16); ctx.fillStyle = '#666'; ctx.fillText(`random order (AUC ${A[rk].toFixed(2)})`, ox + 8, oy + 32);
+  const c = $('faithplot'); c.hidden = false;
+  const cssW = c.parentElement.clientWidth, dpr = window.devicePixelRatio || 1, stacked = cssW < 600;
+  const pw = stacked ? cssW - 48 : (cssW - 120) / 2, ph = Math.min(200, pw * 0.6), panelH = ph + 70;
+  const cssH = stacked ? 2 * panelH : panelH;
+  c.style.height = `${cssH}px`; c.width = Math.round(cssW * dpr); c.height = Math.round(cssH * dpr);
+  const ctx = c.getContext('2d'); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, cssW, cssH);
+  const font = (w, sz) => `${w} ${sz}px "Plex Sans", system-ui, sans-serif`;
+  [['del', 'rdel', 'Covering the most important areas first'], ['ins', 'rins', 'Revealing the most important areas first']].forEach(([k, rk, title], p) => {
+    const ox = stacked ? 36 : 40 + p * (pw + 60), oy = (stacked ? p * panelH : 0) + 28;
+    ctx.fillStyle = '#1A2421'; ctx.font = font(600, 13); ctx.fillText(title, ox, oy - 12);
+    ctx.strokeStyle = '#CBD5D1'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, oy + ph); ctx.lineTo(ox + pw, oy + ph); ctx.stroke();
+    ctx.fillStyle = '#4A5753'; ctx.font = font(400, 11); ctx.textAlign = 'right'; ctx.fillText('100%', ox - 4, oy + 8); ctx.fillText('0', ox - 4, oy + ph); ctx.textAlign = 'left';
+    ctx.fillText(`Share of the face changed`, ox, oy + ph + 16); ctx.fillText(`Confidence for ${cname}`, ox, oy + ph + 32);
+    const line = (arr, col, dash, w) => { ctx.beginPath(); ctx.setLineDash(dash); ctx.strokeStyle = col; ctx.lineWidth = w; arr.forEach((v, i) => { const x = ox + pw * i / (arr.length - 1), y = oy + ph * (1 - v); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); ctx.setLineDash([]); };
+    line(res[rk], '#9DAFA8', [5, 4], 1.5); line(res[k], '#006A4E', [], 2.5);
+    ctx.font = font(500, 11); ctx.fillStyle = '#006A4E'; ctx.textAlign = 'right'; ctx.fillText('heatmap order', ox + pw, oy + 12); ctx.fillStyle = '#6B7B76'; ctx.fillText('random order', ox + pw, oy + 27); ctx.textAlign = 'left';
   });
 }
 
 // ------------------------------------------------------------------ report PNG (made on the device)
 function makeReport() {
   const f = state.faces[state.face], cls = currentCls(), ex = explain(f, cls, state.method), C = META.classes;
-  const c = document.createElement('canvas'); c.width = 1200; c.height = 420; const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.fillStyle = '#111'; ctx.font = 'bold 18px system-ui';
-  ctx.fillText(`Prediction: ${C[argmax(f.probs)]} (${pct(Math.max(...f.probs))}) · mean of ${f.runs.length} DenseNet121 models`, 20, 30);
-  ctx.font = '13px system-ui';
-  [['cin', 'Model input (aligned, CLAHE)'], ['cov', `${state.method === 'gcpp' ? 'Grad-CAM++' : 'Grad-CAM'}: ${C[cls]}`], ['chm', 'Heatmap only']].forEach(([id, t], i) => { ctx.drawImage($(id), 20 + i * 250, 60, 230, 230); ctx.fillText(t, 20 + i * 250, 310); });
+  const c = document.createElement('canvas'); c.width = 1240; c.height = 520; const ctx = c.getContext('2d');
+  const font = (w, sz, fam = 'Plex Sans') => `${w} ${sz}px "${fam}", system-ui, sans-serif`;
+  ctx.fillStyle = '#FAFBFA'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#4A5753'; ctx.font = font(400, 14); ctx.fillText('Facial Expression Recognition for Bangladeshi Children', 40, 44);
+  ctx.fillStyle = '#004D39'; ctx.font = font(500, 44, 'Plex Serif'); const top = argmax(f.probs); ctx.fillText(C[top], 40, 100);
+  ctx.fillStyle = '#1A2421'; ctx.font = font(400, 18); ctx.fillText(`${pct(f.probs[top])} confidence. ${agreement(f)}`, 40, 132);
+  const mname = state.method === 'gcpp' ? 'Grad-CAM++' : 'Grad-CAM';
+  [['cin', 'Face as the model sees it'], ['cov', `${mname} for ${C[cls]}`], ['chm', 'Heatmap alone']].forEach(([id, t], i) => { ctx.drawImage($(id), 40 + i * 250, 170, 230, 230); ctx.fillStyle = '#4A5753'; ctx.font = font(400, 13); ctx.fillText(t, 40 + i * 250, 422); });
   const order = C.map((_, i) => i).sort((a, b) => f.probs[b] - f.probs[a]);
-  order.forEach((k, j) => { const y = 66 + j * 28; ctx.fillStyle = '#333'; ctx.fillText(C[k], 790, y + 14); ctx.fillStyle = COLORS[C[k]]; ctx.fillRect(880, y, 260 * f.probs[k], 18); ctx.fillStyle = '#333'; ctx.fillText(pct(f.probs[k]), 885 + 260 * f.probs[k], y + 14); });
-  const w = warnings(f); ctx.fillStyle = '#555'; ctx.font = '12px system-ui';
-  ctx.fillText(w.length ? `Notes: ${w.join(' ')}`.slice(0, 190) : 'Notes: none.', 20, 350);
-  ctx.fillText('Research demo trained on posed expressions of boys aged 8-12 (Lakshmipur, Bangladesh). Not a diagnostic tool.', 20, 380);
-  const a = document.createElement('a'); a.download = `fer_report_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`; a.href = c.toDataURL('image/png'); a.click();
+  order.forEach((k, j) => { const y = 176 + j * 28; ctx.fillStyle = '#1A2421'; ctx.font = font(k === top ? 600 : 400, 14); ctx.fillText(C[k], 820, y + 13); ctx.fillStyle = '#EEF2F0'; ctx.fillRect(920, y + 2, 230, 12); ctx.fillStyle = k === top ? '#006A4E' : '#9DAFA8'; ctx.fillRect(920, y + 2, 230 * f.probs[k], 12); ctx.fillStyle = '#4A5753'; ctx.font = font(400, 13); ctx.fillText(pct(f.probs[k]), 1160, y + 13); });
+  const w = warnings(f); ctx.font = font(400, 13); ctx.fillStyle = w.length ? '#7A4A00' : '#004D39';
+  ctx.fillText(w.length ? `Note: ${w[0]}` : 'Clear result: one expression stands out and the face is well placed.', 40, 462);
+  ctx.fillStyle = '#4A5753'; ctx.fillText('Trained on posed expressions of boys aged 8 to 12 from Lakshmipur, Bangladesh. For research and teaching only, not for diagnosis.', 40, 486);
+  ctx.fillText('Department of Computer Science and Engineering, Daffodil International University', 40, 506);
+  const a = document.createElement('a'); a.download = `expression_result_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`; a.href = c.toDataURL('image/png'); a.click();
 }
 
 // ------------------------------------------------------------------ about + wiring
 function fillAbout() {
-  const rows = META.test_results.map((r) => `<tr><td>${r.seed}</td><td>${r.accuracy.toFixed(3)}</td><td>${r.macro_f1.toFixed(3)}</td></tr>`).join('');
+  const rows = META.test_results.map((r) => `<tr><td>Model ${r.seed + 1}</td><td>${(100 * r.accuracy).toFixed(1)}%</td><td>${r.macro_f1.toFixed(3)}</td></tr>`).join('');
   const m = META.test_results.reduce((s, r) => s + r.macro_f1, 0) / META.test_results.length;
-  $('abouttable').innerHTML = `<table><thead><tr><th>Seed</th><th>Test accuracy</th><th>Test macro-F1</th></tr></thead><tbody>${rows}</tbody></table><p>Mean test macro-F1: <b>${m.toFixed(3)}</b>.</p>`;
+  $('abouttable').innerHTML = `<table><thead><tr><th scope="col">Model</th><th scope="col">Accuracy</th><th scope="col">Macro-F1</th></tr></thead><tbody>${rows}</tbody></table><p class="hint">Macro-F1 gives each expression equal weight. Average over the three models: ${m.toFixed(3)}.</p>`;
 }
 function setStatus(t, busy = false) { $('status').textContent = t; $('status').classList.toggle('busy', busy); }
 function wire() {
-  const handle = (file) => { if (file && file.type.startsWith('image/')) analyse(file).catch((e) => { setStatus(`Error: ${e.message}`); console.error(e); }); };
+  const handle = async (file) => {
+    if (!file) return;
+    if (state.busy) { setStatus('Please wait until the current analysis or check is finished.'); return; }
+    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|bmp|gif|heic|heif|avif)$/i.test(file.name)) { setStatus('This file is not a photo. Choose a JPG or PNG image.'); return; }
+    state.busy = true;
+    try { await analyse(file); }
+    catch (e) {
+      console.error(e);
+      clearResults();
+      setStatus(e.message === 'UNREADABLE' ? 'This photo could not be opened in this browser. Save it as JPG or PNG and try again (iPhone HEIC photos may need converting).' : `Something went wrong while analysing the photo (${e.message}). Reload the page and try again.`);
+    } finally { state.busy = false; $('file').value = ''; }
+  };
   $('file').addEventListener('change', (e) => handle(e.target.files[0]));
   const drop = $('drop');
   ['dragover', 'dragenter'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('hover'); }));
@@ -423,14 +469,17 @@ function wire() {
   drop.addEventListener('drop', (e) => { e.preventDefault(); handle(e.dataTransfer.files[0]); });
   window.addEventListener('paste', (e) => { const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/')); if (it) handle(it.getAsFile()); });
   const sel = $('explaincls'); sel.innerHTML = '<option value="pred">Predicted expression</option>' + META.classes.map((c, i) => `<option value="${i}">${c}</option>`).join('');
-  sel.onchange = () => { state.cls = sel.value === 'pred' ? null : +sel.value; renderXAI(); };
-  $('method').onchange = (e) => { state.method = e.target.value; renderXAI(); };
+  sel.onchange = () => { state.cls = sel.value === 'pred' ? null : +sel.value; renderXAI(); resetFaith(); };
+  $('method').onchange = (e) => { state.method = e.target.value; renderXAI(); resetFaith(); };
   $('alpha').oninput = (e) => { state.alpha = +e.target.value; renderXAI(); };
-  document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
-    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
-    document.querySelectorAll('.tab').forEach((t) => { t.hidden = t.id !== b.dataset.tab; });
-  });
-  $('faithbtn').onclick = () => runFaith().catch((e) => { $('faithout').textContent = `Error: ${e.message}`; $('faithbtn').disabled = false; });
+  $('faithbtn').onclick = async () => {
+    if (state.busy) return;
+    state.busy = true;
+    try { await runFaith(); }
+    catch (e) { console.error(e); $('faithout').textContent = `The check could not finish (${e.message}).`; $('faithbtn').disabled = false; $('faithbtn').textContent = 'Run the check'; $('faithprog').hidden = true; }
+    finally { state.busy = false; }
+  };
   $('reportbtn').onclick = makeReport;
 }
+let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const F = window.__fer?.faith; if (F && !$('faithplot').hidden) drawFaith(F.res, F.A, META.classes[currentCls()]); }, 150); });
 init().then(() => { if (META) wire(); });

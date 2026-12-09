@@ -2,109 +2,228 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Child Facial Expression Recognition with Explainable AI</title>
-<meta name="description" content="Facial expression recognition with Grad-CAM++ heatmaps. Runs fully in your browser; photos never leave your device.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Facial Expression Recognition for Bangladeshi Children</title>
+<meta name="description" content="Upload a face photo to see the predicted facial expression and the face areas the model used. Photos are processed on your device and never uploaded.">
+<meta name="theme-color" content="#FAFBFA">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/ibm-plex-sans-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="lib/opencv.js"></script>
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header>
-  <div class="wrap">
-    <h1>Facial Expression Recognition <span>with Explainable AI</span></h1>
-    <p class="sub">Bangladeshi children (boys, 8-12 years) · DenseNet121, 3-model ensemble · Grad-CAM++ heatmaps</p>
-    <p class="privacy">🔒 Everything runs in your browser. Your photo never leaves your device. Research demo, not a diagnostic tool.</p>
+<a class="skip" href="#analyse">Skip to the analysis</a>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <div class="brand">
+      <p class="org">Department of Computer Science and Engineering, Daffodil International University</p>
+      <h1>Facial Expression Recognition for Bangladeshi Children</h1>
+    </div>
+    <nav class="site-nav" aria-label="Main">
+      <a href="#analyse">Analyse</a>
+      <a href="#method">Method</a>
+      <a href="#about">About</a>
+    </nav>
   </div>
 </header>
 
-<main class="wrap">
-  <section id="loading" class="card">
-    <p id="loadmsg">Starting…</p>
-    <div class="progress"><div id="loadbar"></div></div>
-  </section>
+<main>
+  <section id="analyse" class="wrap analyse" aria-labelledby="analyse-title">
+    <div class="intro">
+      <h2 id="analyse-title" class="visually-hidden">Analyse a photo</h2>
+      <p class="lead">Add a photo of a face. The model predicts one of eight expressions and shows which parts of the face it used to decide.</p>
+      <p class="privacy">Your photo is processed on this device and is never uploaded.</p>
+    </div>
 
-  <section id="ready" hidden>
-    <div class="grid">
-      <div class="left">
-        <label id="drop" class="card drop">
-          <input id="file" type="file" accept="image/*">
-          <span class="big">📷 Choose or take a photo</span>
-          <span class="muted">or drag it here, or paste it (Ctrl/Cmd + V)</span>
-        </label>
-        <p id="status" class="status"></p>
-        <div class="card photo" id="photocard" hidden><canvas id="photo"></canvas></div>
-        <details class="card settings">
-          <summary>Settings</summary>
-          <label>Heatmap method
-            <select id="method"><option value="gcpp">Grad-CAM++</option><option value="gc">Grad-CAM</option></select></label>
-          <label>Heatmap strength <input id="alpha" type="range" min="0.2" max="0.8" step="0.05" value="0.45"></label>
-        </details>
+    <div class="workspace">
+      <div class="input-col">
+        <div id="loading" class="loading" role="status" aria-live="polite">
+          <p id="loadmsg">Preparing the models</p>
+          <div class="progress" aria-hidden="true"><div id="loadbar"></div></div>
+          <p class="hint">About 45 MB on the first visit. After that the page opens quickly.</p>
+        </div>
+
+        <div id="ready" hidden>
+          <label id="drop" class="drop">
+            <input id="file" type="file" accept="image/*">
+            <span class="drop-action">Choose a photo</span>
+            <span class="drop-hint">or drag one here. On a phone you can take a new photo.</span>
+          </label>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+          <figure class="photo" id="photocard" hidden>
+            <canvas id="photo" aria-label="Your photo with the detected faces marked"></canvas>
+          </figure>
+          <div id="facesel" class="facesel" role="group" aria-label="Choose a face" hidden></div>
+        </div>
       </div>
 
-      <div class="right" id="results" hidden>
-        <div id="facesel" class="facesel" hidden></div>
-        <nav class="tabs">
-          <button class="on" data-tab="t1">1. Prediction</button>
-          <button data-tab="t2">2. Heatmap (XAI)</button>
-          <button data-tab="t3">3. Faithfulness check</button>
-          <button data-tab="t4">4. Pipeline steps</button>
-          <button data-tab="t5">About</button>
-        </nav>
+      <div class="result-col">
+        <div id="empty" class="empty">
+          <h3>What you will see</h3>
+          <ul>
+            <li>The most likely expression and how confident the model is.</li>
+            <li>A heatmap of the face areas that influenced the result.</li>
+            <li>A short check of whether the heatmap can be trusted.</li>
+          </ul>
+          <p class="hint">Works best with a clear, front-facing photo in good light.</p>
+        </div>
 
-        <div id="t1" class="tab card">
+        <div id="results" hidden>
+          <div id="verdict" class="verdict"></div>
+          <h3 class="minor">All expressions</h3>
           <div id="bars" class="bars"></div>
-          <div id="verdict"></div>
+          <div id="notes"></div>
         </div>
+      </div>
+    </div>
 
-        <div id="t2" class="tab card" hidden>
-          <label class="inline">Explain which expression? <select id="explaincls"></select></label>
-          <div class="trio">
-            <figure><canvas id="cin"></canvas><figcaption>Model input</figcaption></figure>
-            <figure><canvas id="cov"></canvas><figcaption>Heatmap on face</figcaption></figure>
-            <figure><canvas id="chm"></canvas><figcaption>Heatmap only</figcaption></figure>
-          </div>
-          <div id="xaitext"></div>
-          <div class="duo">
-            <div><h4>Where the models looked</h4><div id="regions" class="bars small"></div></div>
-            <figure><canvas id="cphoto"></canvas><figcaption>Heatmap on the whole photo</figcaption></figure>
-          </div>
-        </div>
-
-        <div id="t3" class="tab card" hidden>
-          <p>Is the heatmap telling the truth? We hide (or show) the face step by step, most important parts first, and watch the probability. This runs 84 test images through the 3 models on your device, so it takes about 1 minute (longer on phones).</p>
-          <button id="faithbtn" class="primary">Run check</button>
-          <progress id="faithprog" value="0" hidden></progress>
-          <canvas id="faithplot" hidden></canvas>
-          <div id="faithout"></div>
-        </div>
-
-        <div id="t4" class="tab card" hidden>
-          <div class="steps">
-            <figure><canvas id="p1"></canvas><figcaption>1. Face and 5 landmarks found (MediaPipe)</figcaption></figure>
-            <figure><canvas id="p2"></canvas><figcaption>2. Face aligned (eyes level) and cropped</figcaption></figure>
-            <figure><canvas id="p3"></canvas><figcaption>3. Resized to 224 x 224</figcaption></figure>
-            <figure><canvas id="p4"></canvas><figcaption>4. Contrast enhanced (CLAHE) = model input</figcaption></figure>
+    <div id="details" hidden>
+      <section class="block" aria-labelledby="xai-title">
+        <div class="block-head">
+          <h2 id="xai-title">Where the model looked</h2>
+          <div class="controls">
+            <label>Show areas for <select id="explaincls"></select></label>
+            <label>Method <select id="method"><option value="gcpp">Grad-CAM++</option><option value="gc">Grad-CAM</option></select></label>
+            <label class="range">Overlay <input id="alpha" type="range" min="0.2" max="0.8" step="0.05" value="0.45" aria-label="Heatmap overlay strength"></label>
           </div>
         </div>
-
-        <div id="t5" class="tab card" hidden>
-          <h3>About this demo</h3>
-          <p><b>Models:</b> three DenseNet121 networks (ImageNet-pretrained), fine-tuned on aligned face crops and retrained with seeds 0, 1 and 2. The prediction is the average of the three.</p>
-          <p><b>Held-out test set</b> (37 children, 304 photos, never used for training or tuning):</p>
-          <div id="abouttable"></div>
-          <p><b>Data scope:</b> 1543 posed-expression photos of 187 boys aged 8-12 from schools and madrasas in Lakshmipur, Bangladesh, 8 expressions. No training photos are part of this website. Results for girls, other ages, other regions or spontaneous expressions are not known.</p>
-          <p><b>Heatmaps:</b> Grad-CAM++ (Grad-CAM as baseline) on the last DenseNet layer. A heatmap shows where the models looked; it does not prove why. The faithfulness tab tests this.</p>
-          <p><b>Browser version:</b> the same steps as the research code, re-implemented for the browser (OpenCV.js, MediaPipe, ONNX Runtime Web). Results can differ very slightly from the research code.</p>
-          <p><b>Privacy:</b> the photo is processed only on your device. This website has no upload or storage function.</p>
-          <p class="muted">Third-party software: OpenCV, Google MediaPipe Face Landmarker, Microsoft ONNX Runtime Web.</p>
+        <div class="xai-grid">
+          <figure><canvas id="cin"></canvas><figcaption>Face as the model sees it</figcaption></figure>
+          <figure><canvas id="cov"></canvas><figcaption>Heatmap on the face</figcaption></figure>
+          <figure><canvas id="chm"></canvas><figcaption>Heatmap alone</figcaption></figure>
         </div>
+        <div class="legend" aria-hidden="true"><span>Less influence</span><span class="ramp"></span><span>More influence</span></div>
+        <div class="xai-lower">
+          <div>
+            <div id="xaitext" class="prose"></div>
+            <h3 class="minor">Share of the heatmap by face area</h3>
+            <div id="regions" class="bars compact"></div>
+          </div>
+          <figure class="whole"><canvas id="cphoto"></canvas><figcaption>Heatmap placed back on your photo</figcaption></figure>
+        </div>
+      </section>
 
-        <button id="reportbtn" class="secondary">⬇ Download report (PNG)</button>
+      <section class="block" aria-labelledby="check-title">
+        <h2 id="check-title">Can the heatmap be trusted?</h2>
+        <p class="prose narrow">If the heatmap is right, covering the highlighted areas should lower the model's confidence faster than covering random areas. The check covers the face step by step in both orders and compares the results. It takes about a minute, longer on a phone.</p>
+        <button id="faithbtn" class="btn">Run the check</button>
+        <progress id="faithprog" value="0" max="1" hidden></progress>
+        <canvas id="faithplot" hidden></canvas>
+        <div id="faithout" class="prose" aria-live="polite"></div>
+      </section>
+
+      <section class="block" aria-labelledby="steps-title">
+        <h2 id="steps-title">How the photo was prepared</h2>
+        <ol class="steps">
+          <li><canvas id="p1"></canvas><span>Face and five landmarks found</span></li>
+          <li><canvas id="p2"></canvas><span>Face turned upright and cropped</span></li>
+          <li><canvas id="p3"></canvas><span>Resized to 224 × 224 pixels</span></li>
+          <li><canvas id="p4"></canvas><span>Contrast evened out (CLAHE)</span></li>
+        </ol>
+      </section>
+
+      <div class="save">
+        <button id="reportbtn" class="btn btn-quiet">Save result as image</button>
+        <span class="hint">The image is created on your device.</span>
       </div>
     </div>
   </section>
+
+  <section id="method" class="band" aria-labelledby="method-title">
+    <div class="wrap">
+      <h2 id="method-title">Method</h2>
+      <div class="method-grid">
+        <div class="prose">
+          <h3>Data</h3>
+          <p>The models were trained on 1,543 photos of 187 boys aged 8 to 12 from schools and madrasas in Lakshmipur, Bangladesh. Each child posed eight expressions: anger, contempt, disgust, fear, happiness, neutral, sadness and surprise. No training photos are stored on this website.</p>
+          <h3>Models</h3>
+          <p>Each face is detected, aligned and cropped, and its contrast is evened out. Three DenseNet121 networks, trained with different random seeds, each give a prediction. The page shows their average.</p>
+          <h3>Heatmaps</h3>
+          <p>Grad-CAM++ and Grad-CAM show which parts of the face raised the score for an expression. A heatmap shows where the model looked, not why. The check above tests whether the highlighted areas really matter.</p>
+        </div>
+        <div class="prose">
+          <h3>Accuracy on new children</h3>
+          <p>Measured on 37 children (304 photos) who were not used for training or tuning.</p>
+          <div id="abouttable"></div>
+          <h3>Limits</h3>
+          <p>The expressions were posed, and all children were boys from one district. Accuracy may be lower for girls, other ages, other regions, natural expressions, side views or poor light. This tool is for research and teaching. It must not be used to judge a child's feelings or for any medical or psychological decision.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="about" class="wrap about" aria-labelledby="about-title">
+    <h2 id="about-title">About the project</h2>
+    <div class="project">
+      <p class="project-title">Hybrid Deep Learning and Explainable AI for Facial Expression Recognition in Bangladeshi Children: A Comparative Study on the BDChildFER Benchmark</p>
+      <p>Final year design project for the degree of B.Sc. in Computer Science and Engineering, Department of Computer Science and Engineering, Faculty of Science and Information Technology, Daffodil International University, Dhaka. December 2026.</p>
+    </div>
+
+    <h3 class="group">People</h3>
+    <div class="people">
+      <article class="person">
+        <h4>Sourav Halder</h4>
+        <p class="role">Researcher</p>
+        <p>B.Sc. in Computer Science and Engineering, Daffodil International University</p>
+        <ul class="links">
+          <li><a href="mailto:souravhalder.ac@gmail.com">souravhalder.ac@gmail.com</a></li>
+          <li><a href="https://www.linkedin.com/in/its-sourav/" rel="noopener" target="_blank">LinkedIn</a></li>
+          <li><a href="https://scholar.google.com/citations?user=0zWgpkUAAAAJ&amp;hl=en" rel="noopener" target="_blank">Google Scholar</a></li>
+        </ul>
+      </article>
+      <article class="person">
+        <h4>Md. Imtiaz Hossen</h4>
+        <p class="role">Researcher</p>
+        <p>B.Sc. in Computer Science and Engineering, Daffodil International University</p>
+        <ul class="links">
+          <li><a href="mailto:imtiazhossen2237@gmail.com">imtiazhossen2237@gmail.com</a></li>
+        </ul>
+      </article>
+    </div>
+
+    <div class="people people-next">
+      <article class="person">
+        <h4>Md. Jakaria Zobair</h4>
+        <p class="role">Supervisor</p>
+        <p>Lecturer (Senior Scale), Department of Computer Science and Engineering, Daffodil International University</p>
+        <dl class="facts">
+          <div><dt>Research interests</dt><dd>Machine learning, deep learning, medical imaging, computer vision</dd></div>
+          <div><dt>Education</dt><dd>M.Sc. in Computer Science and Engineering, East West University; B.Sc. in Computer Science and Engineering, Hajee Mohammad Danesh Science and Technology University</dd></div>
+        </dl>
+        <ul class="links">
+          <li><a href="mailto:zobair.cse@diu.edu.bd">zobair.cse@diu.edu.bd</a></li>
+          <li><a href="https://faculty.daffodilvarsity.edu.bd/profile/cse/jakaria.html" rel="noopener" target="_blank">Faculty profile</a></li>
+        </ul>
+      </article>
+      <article class="person">
+        <h4>Mr. Tanvirul Islam</h4>
+        <p class="role">Co-supervisor</p>
+        <p>Lecturer (Senior Scale), Department of Computer Science and Engineering, Daffodil International University</p>
+        <dl class="facts">
+          <div><dt>Research interests</dt><dd>Natural language processing, machine learning, deep learning, image processing</dd></div>
+          <div><dt>Education</dt><dd>M.Sc. and B.Sc. in Computer Science and Engineering, Daffodil International University</dd></div>
+        </dl>
+        <ul class="links">
+          <li><a href="mailto:tanvirulislam.cse@diu.edu.bd">tanvirulislam.cse@diu.edu.bd</a></li>
+          <li><a href="https://faculty.daffodilvarsity.edu.bd/profile/cse/tanvirulcse.html" rel="noopener" target="_blank">Faculty profile</a></li>
+        </ul>
+      </article>
+    </div>
+
+    <div class="contact" id="contact">
+      <h3>Contact</h3>
+      <p>For questions about this project, the data or the website, write to <a href="mailto:souravhalder.ac@gmail.com">Sourav Halder</a> or <a href="mailto:imtiazhossen2237@gmail.com">Md. Imtiaz Hossen</a>. The photos used to train the models are not shared, to protect the children who took part.</p>
+    </div>
+  </section>
 </main>
-<footer class="wrap muted">Research demo from a thesis on facial expression recognition in Bangladeshi children. Not a diagnostic tool.</footer>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p>Facial Expression Recognition for Bangladeshi Children. Daffodil International University, 2026.</p>
+    <p class="hint">Built with OpenCV, MediaPipe and ONNX Runtime. Photos never leave your device.</p>
+  </div>
+</footer>
 </body>
 </html>
