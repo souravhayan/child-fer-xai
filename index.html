@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Child Facial Expression Recognition with Explainable AI</title>
+<meta name="description" content="Facial expression recognition with Grad-CAM++ heatmaps. Runs fully in your browser; photos never leave your device.">
+<link rel="stylesheet" href="style.css">
+<script src="lib/opencv.js"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Facial Expression Recognition <span>with Explainable AI</span></h1>
+    <p class="sub">Bangladeshi children (boys, 8-12 years) · DenseNet121, 3-model ensemble · Grad-CAM++ heatmaps</p>
+    <p class="privacy">🔒 Everything runs in your browser. Your photo never leaves your device. Research demo, not a diagnostic tool.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="loading" class="card">
+    <p id="loadmsg">Starting…</p>
+    <div class="progress"><div id="loadbar"></div></div>
+  </section>
+
+  <section id="ready" hidden>
+    <div class="grid">
+      <div class="left">
+        <label id="drop" class="card drop">
+          <input id="file" type="file" accept="image/*">
+          <span class="big">📷 Choose or take a photo</span>
+          <span class="muted">or drag it here, or paste it (Ctrl/Cmd + V)</span>
+        </label>
+        <p id="status" class="status"></p>
+        <div class="card photo" id="photocard" hidden><canvas id="photo"></canvas></div>
+        <details class="card settings">
+          <summary>Settings</summary>
+          <label>Heatmap method
+            <select id="method"><option value="gcpp">Grad-CAM++</option><option value="gc">Grad-CAM</option></select></label>
+          <label>Heatmap strength <input id="alpha" type="range" min="0.2" max="0.8" step="0.05" value="0.45"></label>
+        </details>
+      </div>
+
+      <div class="right" id="results" hidden>
+        <div id="facesel" class="facesel" hidden></div>
+        <nav class="tabs">
+          <button class="on" data-tab="t1">1. Prediction</button>
+          <button data-tab="t2">2. Heatmap (XAI)</button>
+          <button data-tab="t3">3. Faithfulness check</button>
+          <button data-tab="t4">4. Pipeline steps</button>
+          <button data-tab="t5">About</button>
+        </nav>
+
+        <div id="t1" class="tab card">
+          <div id="bars" class="bars"></div>
+          <div id="verdict"></div>
+        </div>
+
+        <div id="t2" class="tab card" hidden>
+          <label class="inline">Explain which expression? <select id="explaincls"></select></label>
+          <div class="trio">
+            <figure><canvas id="cin"></canvas><figcaption>Model input</figcaption></figure>
+            <figure><canvas id="cov"></canvas><figcaption>Heatmap on face</figcaption></figure>
+            <figure><canvas id="chm"></canvas><figcaption>Heatmap only</figcaption></figure>
+          </div>
+          <div id="xaitext"></div>
+          <div class="duo">
+            <div><h4>Where the models looked</h4><div id="regions" class="bars small"></div></div>
+            <figure><canvas id="cphoto"></canvas><figcaption>Heatmap on the whole photo</figcaption></figure>
+          </div>
+        </div>
+
+        <div id="t3" class="tab card" hidden>
+          <p>Is the heatmap telling the truth? We hide (or show) the face step by step, most important parts first, and watch the probability. This runs 84 test images through the 3 models on your device, so it takes about 1 minute (longer on phones).</p>
+          <button id="faithbtn" class="primary">Run check</button>
+          <progress id="faithprog" value="0" hidden></progress>
+          <canvas id="faithplot" hidden></canvas>
+          <div id="faithout"></div>
+        </div>
+
+        <div id="t4" class="tab card" hidden>
+          <div class="steps">
+            <figure><canvas id="p1"></canvas><figcaption>1. Face and 5 landmarks found (MediaPipe)</figcaption></figure>
+            <figure><canvas id="p2"></canvas><figcaption>2. Face aligned (eyes level) and cropped</figcaption></figure>
+            <figure><canvas id="p3"></canvas><figcaption>3. Resized to 224 x 224</figcaption></figure>
+            <figure><canvas id="p4"></canvas><figcaption>4. Contrast enhanced (CLAHE) = model input</figcaption></figure>
+          </div>
+        </div>
+
+        <div id="t5" class="tab card" hidden>
+          <h3>About this demo</h3>
+          <p><b>Models:</b> three DenseNet121 networks (ImageNet-pretrained), fine-tuned on aligned face crops and retrained with seeds 0, 1 and 2. The prediction is the average of the three.</p>
+          <p><b>Held-out test set</b> (37 children, 304 photos, never used for training or tuning):</p>
+          <div id="abouttable"></div>
+          <p><b>Data scope:</b> 1543 posed-expression photos of 187 boys aged 8-12 from schools and madrasas in Lakshmipur, Bangladesh, 8 expressions. No training photos are part of this website. Results for girls, other ages, other regions or spontaneous expressions are not known.</p>
+          <p><b>Heatmaps:</b> Grad-CAM++ (Grad-CAM as baseline) on the last DenseNet layer. A heatmap shows where the models looked; it does not prove why. The faithfulness tab tests this.</p>
+          <p><b>Browser version:</b> the same steps as the research code, re-implemented for the browser (OpenCV.js, MediaPipe, ONNX Runtime Web). Results can differ very slightly from the research code.</p>
+          <p><b>Privacy:</b> the photo is processed only on your device. This website has no upload or storage function.</p>
+          <p class="muted">Third-party software: OpenCV, Google MediaPipe Face Landmarker, Microsoft ONNX Runtime Web.</p>
+        </div>
+
+        <button id="reportbtn" class="secondary">⬇ Download report (PNG)</button>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="wrap muted">Research demo from a thesis on facial expression recognition in Bangladeshi children. Not a diagnostic tool.</footer>
+</body>
+</html>
