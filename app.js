@@ -43,15 +43,16 @@ async function init() {
     META = await (await fetch('models/meta.json')).json();
     const files = META.seeds.map((s) => `models/b_seed${s}.onnx`);
     const expected = META.model_bytes || 45e6; let loaded = 0;
-    const tick = (n) => { loaded += n; bar.style.width = `${Math.min(99, 100 * loaded / expected).toFixed(0)}%`; };
-    msg.textContent = 'Preparing the image tools';
+    const step = (id, cls) => { $(id).className = cls; };
+    const tick = (n) => { loaded += n; const p = Math.min(99, 100 * loaded / expected); bar.style.width = `${(40 + 0.6 * p).toFixed(0)}%`; $('lspct').textContent = `${p.toFixed(0)}%`; };
+    step('ls1', 'now');
     cv = window.cv; if (cv instanceof Promise) cv = await cv; else if (!cv.Mat) await new Promise((r) => { cv.onRuntimeInitialized = r; });
-    msg.textContent = 'Preparing the face finder';
+    step('ls1', 'done'); step('ls2', 'now'); bar.style.width = '15%';
     const vision = await FilesetResolver.forVisionTasks('lib/wasm');
     landmarker = await FaceLandmarker.createFromOptions(vision, {
       baseOptions: { modelAssetPath: 'models/face_landmarker.task', delegate: 'CPU' }, runningMode: 'IMAGE', numFaces: 6,
     });
-    msg.textContent = 'Preparing the expression models';
+    step('ls2', 'done'); step('ls3', 'now'); bar.style.width = '40%';
     ort.env.wasm.wasmPaths = new URL('lib/', location.href).href;
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
     ort.env.wasm.proxy = true;               // run the models in a worker so the page stays responsive
@@ -60,7 +61,7 @@ async function init() {
       sessions.push(await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }));
     }
     for (const s of META.seeds) classifiers.push(new Float32Array(await (await fetch(`models/b_seed${s}_classifier.f32`)).arrayBuffer()));
-    bar.style.width = '100%'; $('loading').hidden = true; $('ready').hidden = false;
+    step('ls3', 'done'); $('lspct').textContent = ''; bar.style.width = '100%'; $('loading').hidden = true; $('ready').hidden = false;
     fillAbout();
   } catch (e) { msg.textContent = `The page could not start (${e.message}). Open it in an up-to-date Chrome, Edge, Firefox or Safari and reload.`; console.error(e); }
 }
@@ -203,12 +204,14 @@ function explain(face, cls, method) {
 }
 
 // ------------------------------------------------------------------ analyse one photo
+const tick = () => new Promise((r) => setTimeout(r, 0));
 async function analyse(file) {
-  setStatus('Analysing the photo', true);
+  setStatus('Opening the photo', true); await tick();
   const t0 = performance.now();
   const raw = await loadPhoto(file);
   state.run++; disposePhoto(); const eq = await equalise(raw); raw.delete();
   const eqId = imageDataFromRGB(eq); const W = eq.cols, H = eq.rows;
+  setStatus('Finding faces', true); await tick();
   const det = landmarker.detect(eqId);
   const faces = [];
   for (const nl of det.faceLandmarks || []) {
@@ -226,6 +229,7 @@ async function analyse(file) {
     const crop = await jpegRoundtrip(warped, 95); warped.delete();
     const rgb = clahe224(crop);
     const rgbData = new Uint8Array(rgb.data); rgb.delete();
+    setStatus(det.faceLandmarks.length > 1 ? `Reading face ${faces.length + 1} of ${det.faceLandmarks.length}` : 'Reading the expression', true);
     const runs = await runModels(toTensor(rgbData));
     const probs = runs[0].probs.map((_, c) => runs.reduce((s, r) => s + r.probs[c], 0) / runs.length);
     // landmarks in model-input pixels -> face hull mask
@@ -327,6 +331,9 @@ function renderXAI() {
   putRGBA($('cin'), rgbToRGBA(f.rgbData, n), B, B);
   putRGBA($('cov'), overlayRGB(f.rgbData, ex.up, state.alpha), B, B);
   putRGBA($('chm'), overlayRGB(new Uint8Array(n * 3), ex.up, 1.0), B, B);
+  putRGBA($('cmpbase'), rgbToRGBA(f.rgbData, n), B, B);
+  putRGBA($('cmpheat'), overlayRGB(f.rgbData, ex.up, Math.max(0.5, state.alpha)), B, B);
+  $('cmpcap').textContent = `Drag to compare the face with the heatmap for ${C[cls]}`;
   // heatmap on the whole photo
   const cam256 = new cv.Mat(); const upM = cv.matFromArray(B, B, cv.CV_32F, Array.from(ex.up)); cv.resize(upM, cam256, new cv.Size(SIZE, SIZE), 0, 0, cv.INTER_LINEAR);
   const { W, H, eqId } = state.photo; const Mc = cv.matFromArray(2, 3, cv.CV_64F, f.c2p.flat());
@@ -480,6 +487,17 @@ function wire() {
     finally { state.busy = false; }
   };
   $('reportbtn').onclick = makeReport;
+  const cr = $('cmprange'); cr.addEventListener('input', () => $('cmpstage').style.setProperty('--pos', `${cr.value}%`));
+  const mini = $('minibar');
+  new IntersectionObserver(([e]) => {
+    const show = !e.isIntersecting; mini.classList.toggle('show', show); mini.setAttribute('aria-hidden', String(!show));
+    mini.querySelectorAll('a').forEach((a) => { a.tabIndex = show ? 0 : -1; });
+  }).observe(document.querySelector('.site-header'));
+  const links = [...document.querySelectorAll('.site-nav a, .mini-nav a')];
+  const sectionObs = new IntersectionObserver((ents) => ents.forEach((e) => {
+    if (e.isIntersecting) links.forEach((a) => a.classList.toggle('active', a.getAttribute('href') === `#${e.target.id}`));
+  }), { rootMargin: '-45% 0px -50% 0px' });
+  ['analyse', 'method', 'about'].forEach((id) => sectionObs.observe($(id)));
 }
 let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const F = window.__fer?.faith; if (F && !$('faithplot').hidden) drawFaith(F.res, F.A, META.classes[currentCls()]); }, 150); });
 init().then(() => { if (META) wire(); });

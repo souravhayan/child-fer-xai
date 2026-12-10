@@ -15,7 +15,7 @@
 <body>
 <a class="skip" href="#analyse">Skip to the analysis</a>
 
-<header class="site-header">
+<header class="site-header" id="top">
   <div class="wrap header-inner">
     <div class="brand">
       <p class="org">Department of Computer Science and Engineering, Daffodil International University</p>
@@ -29,6 +29,15 @@
   </div>
 </header>
 
+<div class="minibar" id="minibar" aria-hidden="true">
+  <div class="wrap minibar-inner">
+    <a class="mini-title" href="#top" tabindex="-1">Facial Expression Recognition</a>
+    <nav class="mini-nav" aria-label="Sections">
+      <a href="#analyse" tabindex="-1">Analyse</a><a href="#method" tabindex="-1">Method</a><a href="#about" tabindex="-1">About</a>
+    </nav>
+  </div>
+</div>
+
 <main>
   <section id="analyse" class="wrap analyse" aria-labelledby="analyse-title">
     <div class="intro">
@@ -40,9 +49,15 @@
     <div class="workspace">
       <div class="input-col">
         <div id="loading" class="loading" role="status" aria-live="polite">
-          <p id="loadmsg">Preparing the models</p>
+          <p class="loading-title">Getting the page ready</p>
+          <ol class="load-steps">
+            <li id="ls1">Image tools</li>
+            <li id="ls2">Face finder</li>
+            <li id="ls3">Expression models <span id="lspct"></span></li>
+          </ol>
           <div class="progress" aria-hidden="true"><div id="loadbar"></div></div>
-          <p class="hint">About 45 MB on the first visit. After that the page opens quickly.</p>
+          <p class="hint">About 45 MB on the first visit. Your browser keeps the files, so the next visit opens quickly.</p>
+          <p id="loadmsg" class="load-error"></p>
         </div>
 
         <div id="ready" hidden>
@@ -61,6 +76,36 @@
 
       <div class="result-col">
         <div id="empty" class="empty">
+          <svg class="flow" viewBox="0 0 640 170" role="img" aria-labelledby="flow-t">
+            <title id="flow-t">From photo to result: find the face, align it, predict the expression, show the heatmap</title>
+            <g fill="none" stroke="#1A2421" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="14" width="110" height="130" rx="3" stroke="#CBD5D1"/>
+              <ellipse cx="61" cy="76" rx="30" ry="38" transform="rotate(-12 61 76)"/>
+              <path d="M44 92 q14 12 30 3" transform="rotate(-12 61 76)"/>
+              <rect x="24" y="30" width="74" height="92" stroke="#006A4E" stroke-dasharray="5 4"/>
+              <path d="M146 79h34m-8-7l8 7-8 7" stroke="#9DAFA8"/>
+              <rect x="200" y="22" width="114" height="114" rx="3" stroke="#CBD5D1"/>
+              <ellipse cx="257" cy="80" rx="31" ry="40"/>
+              <path d="M240 97 q17 13 34 0"/>
+              <path d="M344 79h34m-8-7l8 7-8 7" stroke="#9DAFA8"/>
+              <rect x="398" y="22" width="114" height="114" rx="3" stroke="#CBD5D1"/>
+              <ellipse cx="455" cy="80" rx="31" ry="40"/>
+            </g>
+            <g fill="#006A4E" stroke="#fff" stroke-width="1.5">
+              <circle cx="49" cy="71" r="4"/><circle cx="72" cy="66" r="4"/><circle cx="62" cy="83" r="4"/><circle cx="49" cy="97" r="4"/><circle cx="74" cy="92" r="4"/>
+              <circle cx="245" cy="72" r="4"/><circle cx="269" cy="72" r="4"/><circle cx="257" cy="86" r="4"/><circle cx="243" cy="98" r="4"/><circle cx="271" cy="98" r="4"/>
+            </g>
+            <defs><radialGradient id="hot"><stop offset="0" stop-color="#ff2a00" stop-opacity=".85"/><stop offset=".5" stop-color="#ffd000" stop-opacity=".55"/><stop offset="1" stop-color="#00a0ff" stop-opacity="0"/></radialGradient></defs>
+            <ellipse cx="455" cy="100" rx="30" ry="18" fill="url(#hot)"/><ellipse cx="455" cy="70" rx="26" ry="12" fill="url(#hot)" opacity=".7"/>
+            <path d="M438 99 q17 13 34 0" fill="none" stroke="#1A2421" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="443" cy="72" r="3" fill="#1A2421"/><circle cx="467" cy="72" r="3" fill="#1A2421"/>
+            <path d="M542 79h20m-8-7l8 7-8 7" fill="none" stroke="#9DAFA8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <text x="572" y="72" font-family="Plex Serif, Georgia, serif" font-size="15" fill="#004D39">Happiness</text>
+            <rect x="572" y="84" width="64" height="7" fill="#EEF2F0"/><rect x="572" y="84" width="54" height="7" fill="#006A4E"/>
+            <g font-family="Plex Sans, system-ui, sans-serif" font-size="14" fill="#4A5753">
+              <text x="61" y="164" text-anchor="middle">Find the face</text><text x="257" y="164" text-anchor="middle">Align and crop</text><text x="455" y="164" text-anchor="middle">Heatmap</text><text x="606" y="164" text-anchor="middle">Result</text>
+            </g>
+          </svg>
           <h3>What you will see</h3>
           <ul>
             <li>The most likely expression and how confident the model is.</li>
@@ -72,8 +117,21 @@
 
         <div id="results" hidden>
           <div id="verdict" class="verdict"></div>
-          <h3 class="minor">All expressions</h3>
-          <div id="bars" class="bars"></div>
+          <div class="result-body">
+            <figure class="compare">
+              <div class="cmp-stage" id="cmpstage" style="--pos: 50%">
+                <canvas id="cmpbase"></canvas>
+                <canvas id="cmpheat"></canvas>
+                <span class="cmp-line" aria-hidden="true"></span>
+                <input type="range" id="cmprange" min="0" max="100" value="50" aria-label="Slide to compare the face with its heatmap">
+              </div>
+              <figcaption id="cmpcap">Drag to compare the face with its heatmap</figcaption>
+            </figure>
+            <div class="all">
+              <h3 class="minor">All expressions</h3>
+              <div id="bars" class="bars"></div>
+            </div>
+          </div>
           <div id="notes"></div>
         </div>
       </div>
@@ -220,9 +278,18 @@
 </main>
 
 <footer class="site-footer">
-  <div class="wrap">
-    <p>Facial Expression Recognition for Bangladeshi Children. Daffodil International University, 2026.</p>
-    <p class="hint">Built with OpenCV, MediaPipe and ONNX Runtime. Photos never leave your device.</p>
+  <div class="wrap footer-grid">
+    <div>
+      <p class="foot-title">Facial Expression Recognition for Bangladeshi Children</p>
+      <p>Final year design project, Department of Computer Science and Engineering, Daffodil International University, 2026.</p>
+    </div>
+    <nav aria-label="Footer">
+      <a href="#analyse">Analyse a photo</a>
+      <a href="#method">Method and limits</a>
+      <a href="#about">People and contact</a>
+      <a href="https://github.com/souravhayan/child-fer-xai" rel="noopener" target="_blank">Source code on GitHub</a>
+    </nav>
+    <p class="hint foot-note">Photos are processed on your device and never uploaded. Built with OpenCV, MediaPipe and ONNX Runtime.</p>
   </div>
 </footer>
 </body>
