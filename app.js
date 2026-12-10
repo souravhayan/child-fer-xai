@@ -320,7 +320,7 @@ function renderPrediction() {
     <p class="expr${unsure ? ' unsure' : ''}">${C[top]}</p>
     <p class="conf">${pct(f.probs[top])} confidence${unsure ? `. Also possible: ${C[second]} (${pct(f.probs[second])})` : ''}</p>
     <p class="agree">${agreement(f)}</p>`;
-  $('bars').innerHTML = order.map((i) => `<div class="bar${i === top ? ' top' : ''}"><span class="lab">${C[i]}</span><span class="track"><span class="fill" style="width:${(100 * f.probs[i]).toFixed(1)}%"></span></span><span class="val">${pct(f.probs[i])}</span></div>`).join('');
+  $('bars').innerHTML = order.map((i, r) => `<div class="bar${i === top ? ' top' : ''}" style="--i:${r}"><span class="lab">${C[i]}</span><span class="track"><span class="fill" style="width:${(100 * f.probs[i]).toFixed(1)}%"></span></span><span class="val">${pct(f.probs[i])}</span></div>`).join('');
   const w = warnings(f);
   $('notes').innerHTML = w.length ? `<div class="notes"><h3>Read this result with care</h3><ul>${w.map((x) => `<li>${x}</li>`).join('')}</ul></div>`
     : '<p class="clear">Clear result: one expression stands out and the face is well placed.</p>';
@@ -346,7 +346,7 @@ function renderXAI() {
   putRGBA($('cphoto'), overlayRGB(rgb, pm.data32F, state.alpha, cover), W, H);
   [cam256, upM, Mc, pm, cov, ones].forEach((m) => m.delete());
   const regs = Object.entries(ex.regions).sort((a, b) => b[1] - a[1]);
-  $('regions').innerHTML = regs.map(([k, v]) => `<div class="bar"><span class="lab">${REGION_LABELS[k]}</span><span class="track"><span class="fill" style="width:${(100 * v / regs[0][1]).toFixed(1)}%"></span></span><span class="val">${pct(v)}</span></div>`).join('');
+  $('regions').innerHTML = regs.map(([k, v], r) => `<div class="bar" style="--i:${r}"><span class="lab">${REGION_LABELS[k]}</span><span class="track"><span class="fill" style="width:${(100 * v / regs[0][1]).toFixed(1)}%"></span></span><span class="val">${pct(v)}</span></div>`).join('');
   const top3 = regs.filter(([k]) => k !== 'other').slice(0, 3);
   const isPred = cls === argmax(f.probs);
   $('xaitext').innerHTML = `<p>${isPred ? '' : `You are viewing ${C[cls]}, which is not the predicted expression. `}Red and yellow mark the areas that raised the score for <strong>${C[cls]}</strong> the most. Blue areas had little effect.</p>
