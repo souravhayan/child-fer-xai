@@ -118,15 +118,10 @@
         <div id="results" hidden>
           <div id="verdict" class="verdict"></div>
           <div class="result-body">
-            <figure class="compare">
-              <div class="cmp-stage" id="cmpstage" style="--pos: 50%">
-                <canvas id="cmpbase"></canvas>
-                <canvas id="cmpheat"></canvas>
-                <span class="cmp-line" aria-hidden="true"></span>
-                <input type="range" id="cmprange" min="0" max="100" value="50" aria-label="Slide to compare the face with its heatmap">
-              </div>
-              <figcaption id="cmpcap">Drag to compare the face with its heatmap</figcaption>
-            </figure>
+            <div class="pair">
+              <figure><canvas id="cmpbase"></canvas><figcaption>Your face</figcaption></figure>
+              <figure><canvas id="cmpheat"></canvas><figcaption id="cmpcap">Heatmap</figcaption></figure>
+            </div>
             <div class="all">
               <h3 class="minor">All expressions</h3>
               <div id="bars" class="bars"></div>

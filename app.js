@@ -333,7 +333,7 @@ function renderXAI() {
   putRGBA($('chm'), overlayRGB(new Uint8Array(n * 3), ex.up, 1.0), B, B);
   putRGBA($('cmpbase'), rgbToRGBA(f.rgbData, n), B, B);
   putRGBA($('cmpheat'), overlayRGB(f.rgbData, ex.up, Math.max(0.5, state.alpha)), B, B);
-  $('cmpcap').textContent = `Drag to compare the face with the heatmap for ${C[cls]}`;
+  $('cmpcap').textContent = `Heatmap for ${C[cls]}`;
   // heatmap on the whole photo
   const cam256 = new cv.Mat(); const upM = cv.matFromArray(B, B, cv.CV_32F, Array.from(ex.up)); cv.resize(upM, cam256, new cv.Size(SIZE, SIZE), 0, 0, cv.INTER_LINEAR);
   const { W, H, eqId } = state.photo; const Mc = cv.matFromArray(2, 3, cv.CV_64F, f.c2p.flat());
@@ -487,7 +487,6 @@ function wire() {
     finally { state.busy = false; }
   };
   $('reportbtn').onclick = makeReport;
-  const cr = $('cmprange'); cr.addEventListener('input', () => $('cmpstage').style.setProperty('--pos', `${cr.value}%`));
   const mini = $('minibar');
   new IntersectionObserver(([e]) => {
     const show = !e.isIntersecting; mini.classList.toggle('show', show); mini.setAttribute('aria-hidden', String(!show));
