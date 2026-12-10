@@ -138,7 +138,6 @@
           <h2 id="xai-title">Where the model looked</h2>
           <div class="controls">
             <label>Show areas for <select id="explaincls"></select></label>
-            <label>Method <select id="method"><option value="gcpp">Grad-CAM++</option><option value="gc">Grad-CAM</option></select></label>
             <label class="range">Overlay <input id="alpha" type="range" min="0.2" max="0.8" step="0.05" value="0.45" aria-label="Heatmap overlay strength"></label>
           </div>
         </div>
@@ -194,7 +193,7 @@
           <h3>Models</h3>
           <p>Each face is detected, aligned and cropped, and its contrast is evened out. Three DenseNet121 networks, trained with different random seeds, each give a prediction. The page shows their average.</p>
           <h3>Heatmaps</h3>
-          <p>Grad-CAM++ and Grad-CAM show which parts of the face raised the score for an expression. A heatmap shows where the model looked, not why. The check above tests whether the highlighted areas really matter.</p>
+          <p>Grad-CAM++ shows which parts of the face raised the score for an expression. It is computed on the last layer of each network and averaged over the three models. In the thesis, plain Grad-CAM was also used as a baseline. A heatmap shows where the model looked, not why; the check above tests whether the highlighted areas really matter.</p>
         </div>
         <div class="prose">
           <h3>Accuracy on new children</h3>

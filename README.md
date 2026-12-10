@@ -11,7 +11,7 @@ Everything runs in the visitor's browser. Photos are never uploaded to a server,
 1. Finds every face in the photo (up to six) and marks five landmarks: the two eye centres, the nose tip and the two mouth corners.
 2. Turns each face upright, crops it, and evens out the contrast.
 3. Predicts one of eight expressions: anger, contempt, disgust, fear, happiness, neutral, sadness and surprise. The prediction is the average of three models.
-4. Shows a Grad-CAM++ or Grad-CAM heatmap for any of the eight expressions, the share of the heatmap on each face area, and the heatmap placed back on the original photo.
+4. Shows a Grad-CAM++ heatmap for any of the eight expressions, the share of the heatmap on each face area, and the heatmap placed back on the original photo.
 5. Offers a check of the heatmap: the face is covered step by step, starting with the most highlighted areas, and compared with a random order (deletion and insertion curves).
 6. Gives warnings when a result is uncertain: low confidence, two expressions close together, a small face, a turned face or a tilted head.
 7. Saves the result as an image, created on the visitor's device.
@@ -23,7 +23,7 @@ Everything runs in the visitor's browser. Photos are never uploaded to a server,
 | Training data | 1,543 photos of 187 boys aged 8 to 12 from schools and madrasas in Lakshmipur, Bangladesh; eight posed expressions; labels checked by two faculty members |
 | Model | DenseNet121 pretrained on ImageNet, fine-tuned on aligned face crops (224 x 224, CLAHE), trained with three random seeds |
 | Split | 150 children for development (128 for training, 22 for early stopping); 37 children held out for testing |
-| Explanation | Grad-CAM++ and Grad-CAM on the last DenseNet layer (`features.norm5`) |
+| Explanation | Grad-CAM++ on the last DenseNet layer (`features.norm5`); plain Grad-CAM was used as a baseline in the thesis |
 
 Results on the held-out test set (37 children, 304 photos, used once):
 

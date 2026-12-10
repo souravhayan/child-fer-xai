@@ -478,7 +478,6 @@ function wire() {
   window.addEventListener('paste', (e) => { const it = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/')); if (it) handle(it.getAsFile()); });
   const sel = $('explaincls'); sel.innerHTML = '<option value="pred">Predicted expression</option>' + META.classes.map((c, i) => `<option value="${i}">${c}</option>`).join('');
   sel.onchange = () => { state.cls = sel.value === 'pred' ? null : +sel.value; renderXAI(); resetFaith(); };
-  $('method').onchange = (e) => { state.method = e.target.value; renderXAI(); resetFaith(); };
   $('alpha').oninput = (e) => { state.alpha = +e.target.value; renderXAI(); };
   $('faithbtn').onclick = async () => {
     if (state.busy) return;
