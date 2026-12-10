@@ -54,13 +54,25 @@ async function init() {
     });
     step('ls2', 'done'); step('ls3', 'now'); bar.style.width = '40%';
     ort.env.wasm.wasmPaths = new URL('lib/', location.href).href;
-    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-    ort.env.wasm.proxy = true;               // run the models in a worker so the page stays responsive
-    for (const f of files) {
-      const bytes = await fetchWithProgress(f, tick);
-      sessions.push(await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }));
+    // Phones (especially iPhone Safari) allow far less memory per tab: use one thread, no worker and lean session options there
+    const ua = navigator.userAgent;
+    const lowMem = /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) || (navigator.deviceMemory && navigator.deviceMemory <= 4) || /[?&]lowmem=1/.test(location.search);
+    ort.env.wasm.numThreads = !lowMem && self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    ort.env.wasm.proxy = !lowMem;            // on a computer the models run in a worker so the page stays responsive
+    const opts = { executionProviders: ['wasm'], graphOptimizationLevel: lowMem ? 'basic' : 'all', enableCpuMemArena: !lowMem, enableMemPattern: !lowMem };
+    const seeds = [];
+    for (let i = 0; i < files.length; i++) {
+      try {
+        let bytes = await fetchWithProgress(files[i], tick);
+        sessions.push(await ort.InferenceSession.create(bytes, opts)); bytes = null; seeds.push(META.seeds[i]);
+      } catch (e) {
+        console.error(e);
+        if (!sessions.length) throw e;       // keep going with the models that did load
+        break;
+      }
     }
-    for (const s of META.seeds) classifiers.push(new Float32Array(await (await fetch(`models/b_seed${s}_classifier.f32`)).arrayBuffer()));
+    for (const s of seeds) classifiers.push(new Float32Array(await (await fetch(`models/b_seed${s}_classifier.f32`)).arrayBuffer()));
+    if (sessions.length < files.length) { const n = $('devnote'); n.textContent = `This device had memory for ${sessions.length} of ${files.length} models, so results use ${sessions.length === 1 ? 'one model' : `${sessions.length} models`} and may differ slightly. A computer runs all three.`; n.hidden = false; }
     step('ls3', 'done'); $('lspct').textContent = ''; bar.style.width = '100%'; $('loading').hidden = true; $('ready').hidden = false;
     fillAbout();
   } catch (e) { msg.textContent = `The page could not start (${e.message}). Open it in an up-to-date Chrome, Edge, Firefox or Safari and reload.`; console.error(e); }
@@ -309,6 +321,7 @@ function warnings(f) {
 }
 function agreement(f) {
   const C = META.classes, tops = f.runs.map((r) => C[argmax(r.probs)]), n = tops.length;
+  if (n === 1) return `The model chose ${tops[0]}.`;
   if (new Set(tops).size === 1) return `All ${n} models chose ${tops[0]}.`;
   const main = C[argmax(f.probs)], k = tops.filter((t) => t === main).length;
   return `${k} of ${n} models chose ${main}. The others chose ${tops.filter((t) => t !== main).join(' and ')}.`;
