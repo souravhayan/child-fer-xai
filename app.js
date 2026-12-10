@@ -20,7 +20,7 @@ const REGION_CELLS = {
   cheeks: [[4, 1], [4, 2], [4, 5], [4, 6], [5, 1], [5, 2], [5, 5], [5, 6], [6, 1], [6, 6]],
   mouth: [[6, 2], [6, 3], [6, 4], [6, 5]], chin: [[7, 2], [7, 3], [7, 4], [7, 5]],
 };
-const REGION_LABELS = { forehead: 'Forehead', brows: 'Eyebrows', eyes: 'Eyes', nose: 'Nose', cheeks: 'Cheeks', mouth: 'Mouth', chin: 'Chin', other: 'Edges of the crop' };
+const REGION_LABELS = { forehead: 'Forehead', brows: 'Eyebrows', eyes: 'Eyes', nose: 'Nose', cheeks: 'Cheeks', mouth: 'Mouth', chin: 'Chin', other: 'Other areas' };
 
 let cv, landmarker, sessions = [], classifiers = [], META;
 const state = { photo: null, faces: [], face: 0, cls: null, method: 'gcpp', alpha: 0.45, run: 0, busy: false };
@@ -249,7 +249,7 @@ async function analyse(file) {
   const secs = ((performance.now() - t0) / 1000).toFixed(1);
   setStatus(faces.length === 1 ? `One face found. Analysed in ${secs} seconds.` : `${faces.length} faces found. Analysed in ${secs} seconds. Choose a face below the photo.`);
   $('empty').hidden = true; $('results').hidden = false; $('details').hidden = false;
-  $('drop').classList.add('compact'); $('drop').querySelector('.drop-action').textContent = 'Choose another photo'; $('drop').querySelector('.drop-hint').textContent = 'or drag one here';
+  $('clearbtn').hidden = false; $('drop').classList.add('compact'); $('drop').querySelector('.drop-action').textContent = 'Choose another photo'; $('drop').querySelector('.drop-hint').textContent = 'or drag one here';
   renderAll();
 }
 function disposePhoto() { if (state.photo) state.photo.eq.delete(); for (const f of state.faces) f.crop.delete(); state.photo = null; state.faces = []; }
@@ -300,8 +300,8 @@ function clearResults() { disposePhoto(); state.run++; window.__fer = null; $('r
 function resetFaith() { $('faithout').innerHTML = ''; $('faithplot').hidden = true; $('faithprog').hidden = true; $('faithbtn').disabled = false; $('faithbtn').textContent = 'Run the check'; if (window.__fer) window.__fer.faith = null; }
 function warnings(f) {
   const w = [], p = [...f.probs].sort((a, b) => b - a), order = f.probs.map((v, i) => i).sort((a, b) => f.probs[b] - f.probs[a]), C = META.classes;
-  if (p[0] < LOW_CONF) w.push(`The model is unsure: the top expression has only ${pct(p[0])}.`);
-  if (p[0] - p[1] < CLOSE_CALL) w.push(`${C[order[0]]} and ${C[order[1]]} are close (${pct(p[0])} and ${pct(p[1])}). Treat both as possible.`);
+  if (p[0] < LOW_CONF) w.push(`No expression is clearly ahead (the top one has ${pct(p[0])}). The photo may show a mixed or unclear expression.`);
+  if (p[0] >= LOW_CONF && p[0] - p[1] < CLOSE_CALL) w.push(`${C[order[0]]} and ${C[order[1]]} are close. Treat both as possible.`);
   if (f.iod < SMALL_FACE_IOD) w.push('The face is small in the photo. A closer photo will give a more reliable result.');
   if (Math.abs(f.yaw) > TURNED_YAW) w.push('The face is turned to the side. The models learned from front-facing photos.');
   if (Math.abs(f.roll) > 25) w.push(`The head is tilted by about ${Math.abs(f.roll).toFixed(0)} degrees.`);
@@ -315,9 +315,10 @@ function agreement(f) {
 }
 function renderPrediction() {
   const f = state.faces[state.face], C = META.classes, order = C.map((_, i) => i).sort((a, b) => f.probs[b] - f.probs[a]), top = order[0];
-  $('verdict').innerHTML = `<p class="label">Most likely expression${state.faces.length > 1 ? ` for face ${state.face + 1}` : ''}</p>
-    <p class="expr">${C[top]}</p>
-    <p class="conf">${pct(f.probs[top])} confidence</p>
+  const second = order[1], unsure = f.probs[top] < LOW_CONF || f.probs[top] - f.probs[second] < CLOSE_CALL;
+  $('verdict').innerHTML = `<p class="label">${unsure ? 'Uncertain result' : 'Most likely expression'}${state.faces.length > 1 ? ` for face ${state.face + 1}` : ''}</p>
+    <p class="expr${unsure ? ' unsure' : ''}">${C[top]}</p>
+    <p class="conf">${pct(f.probs[top])} confidence${unsure ? `. Also possible: ${C[second]} (${pct(f.probs[second])})` : ''}</p>
     <p class="agree">${agreement(f)}</p>`;
   $('bars').innerHTML = order.map((i) => `<div class="bar${i === top ? ' top' : ''}"><span class="lab">${C[i]}</span><span class="track"><span class="fill" style="width:${(100 * f.probs[i]).toFixed(1)}%"></span></span><span class="val">${pct(f.probs[i])}</span></div>`).join('');
   const w = warnings(f);
@@ -487,6 +488,13 @@ function wire() {
     finally { state.busy = false; }
   };
   $('reportbtn').onclick = makeReport;
+  $('clearbtn').onclick = () => {
+    if (state.busy) return;
+    clearResults(); setStatus('Photo removed.');
+    $('drop').classList.remove('compact'); $('drop').querySelector('.drop-action').textContent = 'Choose a photo';
+    $('drop').querySelector('.drop-hint').textContent = 'or drag one here. On a phone you can take a new photo.';
+    $('clearbtn').hidden = true; $('file').focus();
+  };
   const mini = $('minibar');
   new IntersectionObserver(([e]) => {
     const show = !e.isIntersecting; mini.classList.toggle('show', show); mini.setAttribute('aria-hidden', String(!show));

@@ -217,3 +217,14 @@ html { scroll-padding-top: 3.75rem; }
 .foot-note { grid-column: 1 / -1; border-top: 1px solid var(--rule); padding-top: var(--s3); margin: var(--s2) 0 0; }
 .site-footer { padding-top: var(--s6); }
 @media (max-width: 480px) { .flow { display: none; } }
+
+/* round 4: uncertainty, sizes, remove photo */
+.verdict .expr.unsure { color: var(--ink-2); }
+.verdict .label { font-weight: 500; }
+.status-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+.linkbtn { font: inherit; font-size: .9rem; background: none; border: 0; padding: var(--s1) 0; color: var(--green-deep); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.photo canvas { max-height: 62vh; }
+.xai-grid { max-width: 54rem; }
+.whole canvas { max-height: 28rem; }
+.whole { max-width: 28rem; }
+.steps { max-width: 54rem; }
